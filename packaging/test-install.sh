@@ -53,6 +53,17 @@ done
 grep -q '^ExecStart=/usr/bin/bt-headset-hid ' /etc/systemd/system/bt-headset-hid.service ||
 	fail "system service does not run /usr/bin/bt-headset-hid"
 
+# An update brings the D-Bus policy up to date (postinstall runs
+# "install -refresh-policy"); a reinstall takes the same path.
+policy=/etc/dbus-1/system.d/bt-headset-hid.conf
+cp "$policy" /tmp/policy.want
+echo '<busconfig/>' >"$policy"
+case "$fmt" in
+deb) apt-get install -y -qq --reinstall ./dist/bt-headset-hid_*_amd64.deb ;;
+rpm) dnf reinstall -y -q ./dist/bt-headset-hid-*.x86_64.rpm ;;
+esac
+cmp -s "$policy" /tmp/policy.want || fail "update did not refresh $policy"
+
 case "$fmt" in
 deb) apt-get remove -y -qq bt-headset-hid ;;
 rpm) dnf remove -y -q bt-headset-hid ;;

@@ -3,6 +3,8 @@
 # service sets up each user's PipeWire; it starts at every login, and here
 # for the users logged in now.
 if [ -f /etc/systemd/system/bt-headset-hid.service ]; then
+	# The D-Bus policy may have changed; "install" is not run again.
+	/usr/bin/bt-headset-hid install -refresh-policy || true
 	systemctl daemon-reload || true
 	systemctl try-restart bt-headset-hid.service || true
 	action=try-restart
