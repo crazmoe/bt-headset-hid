@@ -78,7 +78,8 @@ func (o Options) binary() string {
 // Hardening is the sandbox of the system service. The daemon reads AT
 // commands from a remote device, so it may only touch what it needs: the
 // system bus (AF_UNIX), SCO audio (AF_BLUETOOTH), /dev/uhid and the AVRCP
-// input device. It writes no files. The package also ships it as a drop-in,
+// input device. It writes no files and needs no capabilities: as root it owns
+// /dev/uhid and the input devices. The package also ships it as a drop-in,
 // so units written by older versions get it too.
 const Hardening = `NoNewPrivileges=yes
 ProtectSystem=strict
@@ -96,6 +97,17 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+DevicePolicy=closed
+DeviceAllow=/dev/uhid rw
+DeviceAllow=char-input r
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+PrivateIPC=yes
+UMask=0077
 `
 
 // UnitFile returns the systemd unit that runs bin in mode.

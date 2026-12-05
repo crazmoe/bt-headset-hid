@@ -14,6 +14,9 @@ Security fixes for computers with more than one local user or untrusted local pr
 - A headset that stops taking data no longer blocks the daemon: writes time out after 5 seconds
   and the connection is closed.
 - At most 10 malformed lines from a headset are logged per minute.
+- Stricter sandbox of the system service: no capabilities, only `/dev/uhid` and the input
+  devices, no kernel logs, clock or hostname, other processes hidden. The package brings it
+  as a drop-in for existing installations too.
 - More fuzz tests (headset line reader, AT command sequences, uhid events), run in CI.
 
 ## 1.0.0
