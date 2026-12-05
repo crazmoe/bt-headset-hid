@@ -62,7 +62,7 @@ case "$fmt" in
 deb) apt-get install -y -qq --reinstall ./dist/bt-headset-hid_*_amd64.deb ;;
 rpm) dnf reinstall -y -q ./dist/bt-headset-hid-*.x86_64.rpm ;;
 esac
-cmp -s "$policy" /tmp/policy.want || fail "update did not refresh $policy"
+[ "$(cat "$policy")" = "$(cat /tmp/policy.want)" ] || fail "update did not refresh $policy"
 
 case "$fmt" in
 deb) apt-get remove -y -qq bt-headset-hid ;;
