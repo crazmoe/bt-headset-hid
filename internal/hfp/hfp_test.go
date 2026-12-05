@@ -2,6 +2,7 @@ package hfp
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/crazmoe/bt-headset-hid/internal/atparser"
@@ -288,6 +289,57 @@ func TestBattery(t *testing.T) {
 		}
 		if !reflect.DeepEqual(r.Lines, []string{"ERROR"}) {
 			t.Errorf("%s -> %q, want ERROR", l, r.Lines)
+		}
+	}
+}
+
+// FuzzHandle feeds the AG a sequence of lines, with call state changes and
+// codec proposals in between, and checks that every reply is well-formed.
+func FuzzHandle(f *testing.F) {
+	f.Add("AT+BRSF=959\nAT+BAC=1,2\nAT+CIND=?\nAT+CIND?\nAT+CMER=3,0,0,1\nAT+BCS=2\nATA\nAT+CHUP", []byte{0, 1, 0x82, 3, 0, 1, 2, 0})
+	f.Add("AT+IPHONEACCEV=2,1,5,2,0\nAT+XEVENT=BATTERY,3,5\nAT+BIEV=2,80\nATD>1;\nAT+VGS=15", []byte{})
+	f.Fuzz(func(t *testing.T, script string, steps []byte) {
+		for _, p := range []Profile{HFP, HSP} {
+			ag := New(p, DefaultFeatures|FeatureCodecNegotiation)
+			for i, line := range strings.FieldsFunc(script, func(r rune) bool { return r == '\n' || r == '\r' }) {
+				if i < len(steps) {
+					checkLines(t, ag.SetState(CallState(steps[i]%4)))
+					if steps[i]&0x80 != 0 {
+						if l, _ := ag.ProposeCodec(CodecCVSD, CodecMSBC); l != "" {
+							checkLines(t, []string{l})
+						}
+					}
+				}
+				c, err := atparser.Parse(line)
+				if err != nil {
+					continue
+				}
+				r := ag.Handle(c)
+				if len(r.Lines) == 0 || r.Lines[len(r.Lines)-1] != "OK" && r.Lines[len(r.Lines)-1] != "ERROR" {
+					t.Fatalf("%q: reply %q", line, r.Lines)
+				}
+				checkLines(t, r.Lines)
+				if e := r.Event; e != nil {
+					switch {
+					case e.Kind == Battery && (e.Value < 0 || e.Value > 100),
+						(e.Kind == SpeakerGain || e.Kind == MicGain) && (e.Value < 0 || e.Value > 15),
+						e.Kind == Dial && (e.Number == "" || len(e.Number) > 32):
+						t.Fatalf("%q: event %+v", line, *e)
+					}
+				}
+			}
+		}
+	})
+}
+
+// checkLines fails if a line to the headset could break the framing.
+func checkLines(t *testing.T, lines []string) {
+	t.Helper()
+	for _, l := range lines {
+		for i := 0; i < len(l); i++ {
+			if l[i] < 0x20 || l[i] > 0x7e {
+				t.Fatalf("line %q has byte %#x", l, l[i])
+			}
 		}
 	}
 }

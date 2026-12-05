@@ -130,3 +130,31 @@ func FuzzParse(f *testing.F) {
 		_ = cmd.Params()
 	})
 }
+
+func FuzzReadLine(f *testing.F) {
+	f.Add([]byte("AT+BRSF=959\r\nATA\r"), uint16(256))
+	f.Add([]byte("\r\n\r\n  ATD123;  \n"), uint16(4))
+	f.Add([]byte("AT+CKPD=200"), uint16(1))
+	f.Fuzz(func(t *testing.T, data []byte, size uint16) {
+		r := NewReaderSize(strings.NewReader(string(data)), int(size%512))
+		limit := max(int(size%512), 1)
+		for i := 0; ; i++ {
+			if i > len(data) {
+				t.Fatal("more lines than input bytes")
+			}
+			line, err := r.ReadLine()
+			if errors.Is(err, ErrLineTooLong) {
+				continue
+			}
+			if err == io.EOF {
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line == "" || len(line) > limit || strings.ContainsAny(line, "\r\n") || strings.TrimSpace(line) != line {
+				t.Fatalf("bad line %q (limit %d)", line, limit)
+			}
+		}
+	})
+}

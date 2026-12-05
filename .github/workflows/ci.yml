@@ -26,6 +26,14 @@ jobs:
           fi
       - run: go vet ./...
       - run: go test -race ./...
+      # A short fuzz run of everything that reads input from the headset or
+      # the kernel; go test above only runs the seeds.
+      - name: fuzz
+        run: |
+          set -eu
+          for t in atparser:FuzzParse atparser:FuzzReadLine hfp:FuzzHandle uhid:FuzzDecode; do
+            go test -run=NONE -fuzz="^${t#*:}\$" -fuzztime=20s "./internal/${t%%:*}/"
+          done
 
   lint:
     runs-on: ubuntu-latest

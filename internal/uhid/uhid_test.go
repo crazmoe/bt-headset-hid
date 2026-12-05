@@ -303,3 +303,27 @@ func TestKernel(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// FuzzDecode checks that events from the kernel, of any length, are decoded
+// without panic and within the size limits.
+func FuzzDecode(f *testing.F) {
+	out := make([]byte, EventSize)
+	ne.PutUint32(out, uint32(Output))
+	ne.PutUint16(out[4+DataMax:], 3)
+	f.Add(out)
+	f.Add([]byte{byte(SetReport), 0, 0, 0, 1, 0, 0, 0, 2, 1, 0xff, 0xff})
+	f.Add([]byte{byte(GetReport), 0, 0})
+	f.Fuzz(func(t *testing.T, b []byte) {
+		in := append([]byte(nil), b...)
+		e, err := Decode(b)
+		if !bytes.Equal(in, b) {
+			t.Fatal("Decode changed its input")
+		}
+		if err != nil {
+			return
+		}
+		if len(e.Data) > DataMax {
+			t.Fatalf("data of %d bytes", len(e.Data))
+		}
+	})
+}
