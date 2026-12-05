@@ -36,6 +36,7 @@ type Session struct {
 	negotiate sync.Mutex // one codec negotiation at a time
 
 	writeTimeout time.Duration
+	badLines     logLimit // log of malformed lines, used by Run only
 }
 
 // NewSession returns a session on conn. onEvent receives the headset's
@@ -45,7 +46,8 @@ func NewSession(conn io.ReadWriteCloser, p hfp.Profile, features int, onEvent fu
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &Session{conn: conn, onEvent: onEvent, logf: logf, ag: hfp.New(p, features), writeTimeout: WriteTimeout}
+	return &Session{conn: conn, onEvent: onEvent, logf: logf, ag: hfp.New(p, features), writeTimeout: WriteTimeout,
+		badLines: logLimit{max: 10, window: time.Minute, now: time.Now}}
 }
 
 func (s *Session) write(lines []string) error {
@@ -88,7 +90,7 @@ func (s *Session) Run() error {
 		line, err := r.ReadLine()
 		switch {
 		case errors.Is(err, atparser.ErrLineTooLong):
-			s.logf("headset sent an overlong line")
+			s.logBad("headset sent an overlong line")
 			s.mu.Lock()
 			err = s.write([]string{"ERROR"})
 			s.mu.Unlock()
@@ -120,7 +122,7 @@ func (s *Session) Run() error {
 			return err
 		}
 		if perr != nil {
-			s.logf("unparsable AT line %q", line)
+			s.logBad("unparsable AT line %q", line)
 		}
 		if nowConnected {
 			connected = true
@@ -136,6 +138,18 @@ func (s *Session) Run() error {
 			s.onEvent(*reply.Event)
 		}
 	}
+}
+
+// logBad logs a malformed line from the headset, at most 10 a minute.
+func (s *Session) logBad(format string, args ...any) {
+	ok, dropped := s.badLines.allow()
+	if !ok {
+		return
+	}
+	if dropped > 0 {
+		s.logf("%d more malformed lines from the headset not logged", dropped)
+	}
+	s.logf(format, args...)
 }
 
 func (s *Session) connected() {
