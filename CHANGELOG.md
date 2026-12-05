@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
 
 Security fixes for computers with more than one local user or untrusted local programs:
 
