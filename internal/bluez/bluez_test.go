@@ -195,3 +195,61 @@ func TestLocalAddress(t *testing.T) {
 		t.Fatal("no error for a missing adapter")
 	}
 }
+
+// Only BlueZ may hand over or take away connections: the D-Bus policy lets
+// every local user call the daemon.
+func TestProfileRefusesOthers(t *testing.T) {
+	addr := dbustest.Bus(t)
+	bluez, _ := fakeBlueZ(t, addr)
+	conn := dbustest.Connect(t, addr)
+	ps, err := Register(conn, hfp.DefaultFeatures, hfp.HFP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ps.Close()
+	hfpPath := spec(hfp.HFP, 0).path
+	device := dbus.ObjectPath("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF")
+
+	// The real connection, from BlueZ.
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(fds[0])
+	err = bluez.Object(conn.Names()[0], hfpPath).Call(ifaceProfile+".NewConnection", 0,
+		device, dbus.UnixFD(fds[1]), map[string]dbus.Variant{}).Err
+	syscall.Close(fds[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := <-ps.Connections()
+
+	other := dbustest.Connect(t, addr)
+	fake, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(fake[0])
+	err = other.Object(conn.Names()[0], hfpPath).Call(ifaceProfile+".NewConnection", 0,
+		device, dbus.UnixFD(fake[1]), map[string]dbus.Variant{}).Err
+	syscall.Close(fake[1])
+	if err == nil {
+		t.Fatal("NewConnection from another program succeeded")
+	}
+	if err := other.Object(conn.Names()[0], hfpPath).Call(ifaceProfile+".RequestDisconnection", 0, device).Err; err == nil {
+		t.Fatal("RequestDisconnection from another program succeeded")
+	}
+	select {
+	case got := <-ps.Connections():
+		t.Fatalf("unexpected connection %+v", got)
+	default:
+	}
+	// The real connection is still open.
+	if _, err := syscall.Write(fds[0], []byte("AT\r")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 8)
+	if n, err := c.File.Read(buf); err != nil || string(buf[:n]) != "AT\r" {
+		t.Fatalf("read %q, %v", buf[:n], err)
+	}
+}
