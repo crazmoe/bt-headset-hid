@@ -11,7 +11,8 @@ whoever installs a package gets later versions with the system updates.
 ## Replacing the key
 
 The repository is signed with the key in the secret `REPO_SIGNING_KEY` (Settings, Secrets and
-variables, Actions); its public part is `packaging/repo-key.asc`. To replace it, create a new key
+variables, Actions); its public part is `packaging/repo-key.asc`. `release.yml` signs each
+release's `SHA256SUMS` with it too (`SHA256SUMS.asc`). To replace it, create a new key
 without a passphrase:
 
 ```

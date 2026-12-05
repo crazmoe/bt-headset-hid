@@ -17,6 +17,8 @@ Security fixes for computers with more than one local user or untrusted local pr
 - Stricter sandbox of the system service: no capabilities, only `/dev/uhid` and the input
   devices, no kernel logs, clock or hostname, other processes hidden. The package brings it
   as a drop-in for existing installations too.
+- Releases have `SHA256SUMS.asc`, the checksums signed with the key of the package repository;
+  `docs/ADVANCED.md` shows how to check a tarball with it.
 - More fuzz tests (headset line reader, AT command sequences, uhid events), run in CI.
 
 ## 1.0.0
