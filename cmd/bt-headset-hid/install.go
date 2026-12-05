@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -20,16 +21,17 @@ func runInstall(args []string, uninstall bool) error {
 	}
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	mode := ""
-	systemOnly := false
+	systemOnly, refresh := false, false
 	if !uninstall {
 		fs.StringVar(&mode, "mode", "", `"ofono": all buttons and call audio, ModemManager stays free; "pipewire": PipeWire keeps HFP and the audio; "hfp": all buttons, no call audio (default: as before, else ofono if it works here)`)
 		fs.BoolVar(&systemOnly, "system-only", false, `only the system part; the session service sets up each user's PipeWire at login (used by the package)`)
+		fs.BoolVar(&refresh, "refresh-policy", false, `only update the D-Bus policy of an existing installation to this version (used by the package on updates)`)
 	}
 	fs.Usage = func() {
 		if uninstall {
 			fmt.Fprintln(fs.Output(), "usage: sudo bt-headset-hid uninstall")
 		} else {
-			fmt.Fprintln(fs.Output(), "usage: sudo bt-headset-hid install [-mode ofono|pipewire|hfp] [-system-only]")
+			fmt.Fprintln(fs.Output(), "usage: sudo bt-headset-hid install [-mode ofono|pipewire|hfp] [-system-only] [-refresh-policy]")
 		}
 		fs.PrintDefaults()
 	}
@@ -38,6 +40,9 @@ func runInstall(args []string, uninstall bool) error {
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("run with sudo")
+	}
+	if refresh {
+		return refreshPolicy()
 	}
 	if !uninstall && mode == "" {
 		mode = chooseMode()
@@ -117,4 +122,23 @@ func chooseMode() string {
 		fmt.Printf("mode hfp, since %s: all buttons, but no call audio through the headset\n", why)
 	}
 	return mode
+}
+
+// refreshPolicy updates the D-Bus policy of an existing installation, in
+// the mode of its service, to the one of this version.
+func refreshPolicy() error {
+	unit, err := os.ReadFile(install.Unit)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // not set up
+	}
+	if err != nil {
+		return err
+	}
+	mode := doctor.ModeFromUnit(unit)
+	current, err := os.ReadFile(install.DBusPolicy)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	steps := install.PlanRefresh(mode, current)
+	return install.Apply(steps, install.Options{Mode: mode}, "", install.Exec{}, func(s string) { fmt.Println("==>", s) })
 }

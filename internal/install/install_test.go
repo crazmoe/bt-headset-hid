@@ -219,3 +219,34 @@ func TestPackagedSessionUnit(t *testing.T) {
 		t.Errorf("packaging/nfpm.yaml does not install %s", PackagedSessionUnit)
 	}
 }
+
+func TestPlanRefresh(t *testing.T) {
+	if s := PlanRefresh("ofono", Policy("ofono")); s != nil {
+		t.Errorf("current policy: %v", s)
+	}
+	if s := PlanRefresh("ofono", nil); s != nil {
+		t.Errorf("no policy installed: %v", s)
+	}
+	if s := PlanRefresh("hfp", []byte("old")); s != nil {
+		t.Errorf("mode hfp: %v", s)
+	}
+	if s := PlanRefresh("", []byte("old")); s != nil {
+		t.Errorf("unknown mode: %v", s)
+	}
+	root := t.TempDir()
+	old := []byte("<busconfig>old</busconfig>")
+	if err := writeFile(filepath.Join(root, DBusPolicy), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRunner{}
+	if err := Apply(PlanRefresh("pipewire", old), Options{Mode: "pipewire"}, root, r, func(s string) { t.Log(s) }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, DBusPolicy))
+	if err != nil || !bytes.Equal(got, Policy("pipewire")) {
+		t.Errorf("policy after refresh:\n%s (%v)", got, err)
+	}
+	if len(r.runs) != 1 || r.runs[0][1] != "reload" {
+		t.Errorf("runs %v", r.runs)
+	}
+}

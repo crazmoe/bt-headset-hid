@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Package updates bring the D-Bus policy up to date (`install -refresh-policy`). Before,
+  `bt-headset-hid doctor` reported it as wrong after the update to 1.0.1 until
+  `sudo bt-headset-hid install` ran again.
+
+## 1.0.1
+
 Security fixes for computers with more than one local user or untrusted local programs:
 
 - Only BlueZ may hand the daemon a headset connection or take it away (mode ofono).

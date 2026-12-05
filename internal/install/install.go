@@ -195,6 +195,22 @@ func Plan(o Options) ([]Step, error) {
 	return s, nil
 }
 
+// PlanRefresh returns the steps that bring the installed D-Bus policy
+// (current, nil if there is none) up to date for mode after a package
+// update, which does not run "install" again. It writes only a policy that
+// is there and differs from this version's; mode hfp needs none.
+func PlanRefresh(mode string, current []byte) []Step {
+	want := Policy(mode)
+	if want == nil || current == nil || string(current) == string(want) {
+		return nil
+	}
+	return []Step{
+		{Comment: "update the D-Bus policy for mode " + mode, Write: &File{Path: DBusPolicy, Data: want, Perm: 0o644}},
+		// dbus-daemon notices the change itself, dbus-broker on reload.
+		{Try: []string{"systemctl", "reload", "dbus.service"}},
+	}
+}
+
 // PlanUninstall returns the steps that remove everything Plan installs.
 // ModemManager stays disabled; the caller tells the user how to enable it.
 func PlanUninstall(o Options) []Step {
