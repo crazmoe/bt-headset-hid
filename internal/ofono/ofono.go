@@ -85,6 +85,7 @@ type agent struct {
 type Server struct {
 	conn   *dbus.Conn
 	logf   func(format string, args ...any)
+	allow  func(dbus.Sender) bool
 	status *prop.Properties
 
 	mu        sync.Mutex
@@ -95,11 +96,13 @@ type Server struct {
 
 // Serve exports the audio manager and the call state on conn (normally the
 // system bus) and takes the oFono bus name, which makes PipeWire register.
-func Serve(conn *dbus.Conn, logf func(format string, args ...any)) (*Server, error) {
+// allow decides who may register an audio agent and take the audio (see
+// dbusauth); nil allows everyone.
+func Serve(conn *dbus.Conn, allow func(dbus.Sender) bool, logf func(format string, args ...any)) (*Server, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	s := &Server{conn: conn, logf: logf, cards: map[dbus.ObjectPath]*Card{}, batteries: map[string]byte{}}
+	s := &Server{conn: conn, logf: logf, allow: allow, cards: map[dbus.ObjectPath]*Card{}, batteries: map[string]byte{}}
 	if err := conn.Export(manager{s}, ManagerPath, ifaceManager); err != nil {
 		return nil, err
 	}
@@ -215,6 +218,12 @@ func (c *Card) properties() map[string]dbus.Variant {
 	}
 }
 
+// allowed reports whether sender may register an agent and take the audio;
+// see dbusauth.
+func (s *Server) allowed(sender string) bool {
+	return s.allow == nil || s.allow(dbus.Sender(sender))
+}
+
 // hasOwner reports whether a unique bus name is still connected.
 func (s *Server) hasOwner(name string) bool {
 	var ok bool
@@ -252,12 +261,16 @@ func (m manager) Register(sender dbus.Sender, path dbus.ObjectPath, codecs []byt
 		}
 	}
 	s := m.s
+	if !s.allowed(string(sender)) {
+		return dbus.NewError(errNotAllowed, []any{"only the user at the computer may register an audio agent"})
+	}
 	s.mu.Lock()
 	old := s.agent
 	s.mu.Unlock()
-	// An agent that went away without Unregister (PipeWire restarted)
-	// does not block the new one.
-	if old != nil && (old.sender == string(sender) || s.hasOwner(old.sender)) {
+	// An agent that went away without Unregister (PipeWire restarted), or
+	// whose user left the computer (user switching), does not block the
+	// new one.
+	if old != nil && (old.sender == string(sender) || s.hasOwner(old.sender) && s.allowed(old.sender)) {
 		return dbus.NewError(errInUse, []any{"an audio agent is already registered"})
 	}
 	s.mu.Lock()
@@ -321,6 +334,9 @@ func (c card) Acquire(sender dbus.Sender) (dbus.UnixFD, byte, *dbus.Error) {
 	c.s.mu.Unlock()
 	if ag == nil || ag.sender != string(sender) {
 		return -1, 0, dbus.NewError(errNotAllowed, []any{"only the registered audio agent may acquire"})
+	}
+	if !c.s.allowed(string(sender)) {
+		return -1, 0, dbus.NewError(errNotAllowed, []any{"only the user at the computer may take the audio"})
 	}
 	fd, codec, err := cd.Acquire(ag.codecs)
 	if err != nil {

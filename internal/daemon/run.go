@@ -12,6 +12,7 @@ import (
 
 	"github.com/crazmoe/bt-headset-hid/internal/avrcp"
 	"github.com/crazmoe/bt-headset-hid/internal/bluez"
+	"github.com/crazmoe/bt-headset-hid/internal/dbusauth"
 	"github.com/crazmoe/bt-headset-hid/internal/hfp"
 	"github.com/crazmoe/bt-headset-hid/internal/hiddesc"
 	"github.com/crazmoe/bt-headset-hid/internal/modem"
@@ -133,7 +134,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 	switch cfg.Mode {
 	case ModePipeWire:
-		srv, err := modem.Serve(conn, hfpEvent)
+		srv, err := modem.Serve(conn, hfpEvent, dbusauth.New(conn, logf).Allowed)
 		if err != nil {
 			return err
 		}
@@ -173,7 +174,7 @@ func Run(ctx context.Context, cfg Config) error {
 		go h.serve(ctx)
 		logf("HFP/HSP Audio Gateway registered with BlueZ")
 	case ModeOFono:
-		srv, err := ofono.Serve(conn, logf)
+		srv, err := ofono.Serve(conn, dbusauth.New(conn, logf).Allowed, logf)
 		if err != nil {
 			return err
 		}

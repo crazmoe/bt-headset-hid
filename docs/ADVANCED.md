@@ -99,6 +99,15 @@ Requirements: Linux with BlueZ and PipeWire with WirePlumber.
    go build ./cmd/bt-headset-hid                      # instead: build it yourself
    ```
 
+   To check the tarball first, download `SHA256SUMS` and `SHA256SUMS.asc` of the release too;
+   they are signed with the key of the package repository:
+
+   ```
+   curl -fsSL https://crazmoe.github.io/bt-headset-hid/key.asc | gpg --import
+   gpg --verify SHA256SUMS.asc SHA256SUMS
+   sha256sum --ignore-missing -c SHA256SUMS
+   ```
+
    Then install it from your normal desktop user with `sudo`:
 
    ```

@@ -197,7 +197,27 @@ type profile struct {
 
 func (profile) Release() *dbus.Error { return nil }
 
-func (pr profile) NewConnection(device dbus.ObjectPath, fd dbus.UnixFD, _ map[string]dbus.Variant) *dbus.Error {
+// fromBlueZ reports whether sender is the current owner of org.bluez. The
+// D-Bus policy of modes pipewire and ofono lets every local user call the
+// daemon's objects, so Profile1 calls from anyone else are refused: they
+// could drop the headset's connection or feed in AT commands of their own.
+func (ps *Profiles) fromBlueZ(sender dbus.Sender) bool {
+	var owner string
+	err := ps.conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, service).Store(&owner)
+	return err == nil && owner != "" && owner == string(sender)
+}
+
+func notBlueZ() *dbus.Error {
+	return dbus.NewError(errRejected, []any{"only BlueZ may call this"})
+}
+
+func (pr profile) NewConnection(sender dbus.Sender, device dbus.ObjectPath, fd dbus.UnixFD, _ map[string]dbus.Variant) *dbus.Error {
+	if !pr.ps.fromBlueZ(sender) {
+		if fd >= 0 {
+			syscall.Close(int(fd))
+		}
+		return notBlueZ()
+	}
 	if fd < 0 {
 		return dbus.NewError(errInvalidArgs, []any{"no file descriptor"})
 	}
@@ -226,7 +246,10 @@ func (pr profile) NewConnection(device dbus.ObjectPath, fd dbus.UnixFD, _ map[st
 	}
 }
 
-func (pr profile) RequestDisconnection(device dbus.ObjectPath) *dbus.Error {
+func (pr profile) RequestDisconnection(sender dbus.Sender, device dbus.ObjectPath) *dbus.Error {
+	if !pr.ps.fromBlueZ(sender) {
+		return notBlueZ()
+	}
 	ps := pr.ps
 	ps.mu.Lock()
 	f := ps.files[device]

@@ -120,6 +120,7 @@ PipeWire (or, in mode ofono, over HFP) is dropped, in case the headset reported 
 | `modem` | ModemManager modem for PipeWire: call state logic (`Calls`, pure) and its D-Bus export (`Server`) | D-Bus |
 | `bluez` | Register HFP AG / HSP AG profiles via D-Bus, receive RFCOMM fds, adapter address (modes hfp and ofono) | D-Bus |
 | `ofono` | oFono hands-free audio manager and cards for PipeWire, plus the call state for the session (mode ofono) | D-Bus |
+| `dbusauth` | Who may control calls and take the audio over the system bus: root and the user of the active session on seat0 (asked from systemd-logind) | D-Bus |
 | `sco` | Connect the SCO audio socket to a headset (mode ofono) | Bluetooth socket |
 | `daemon` | Wire everything together: `Bridge` (mapping + HID device), `Session` (one headset connection in modes hfp and ofono, including codec negotiation), `Run` | all |
 | `wpconf` | Per-user WirePlumber configuration for a mode (`bt-headset-hid wireplumber`), WirePlumber 0.4 Lua or 0.5 SPA-JSON; in modes pipewire and ofono also the headset rules, the PipeWire loopbacks for the `bt-headset-hid` speaker and microphone and the user service for `bt-headset-hid session` | files |
@@ -158,7 +159,10 @@ HFP/HSP (`bluez5.roles = [ a2dp_sink a2dp_source ]`), otherwise BlueZ refuses th
 in mode ofono, PipeWire uses its oFono backend, which registers nothing with BlueZ, and the real
 oFono must not run. The daemon needs read/write access to `/dev/uhid` (root) and a D-Bus policy
 that lets it own `org.freedesktop.ModemManager1` (mode pipewire) or `org.ofono` (mode ofono)
-(`contrib/dbus/`).
+(`contrib/dbus/`). The policy opens only the interfaces PipeWire and the session service use, to
+every local user; the daemon itself checks the caller: `Call.Accept`/`Hangup` (modem) and
+`Register`/`Acquire` (oFono) only from root or the user at the computer (`dbusauth`), and the
+BlueZ profile methods only from the owner of `org.bluez`.
 
 `go test ./internal/uhid` creates a real device only when it has access to `/dev/uhid`;
 the D-Bus tests start a private `dbus-daemon` and are skipped if it is not installed.

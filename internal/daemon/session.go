@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -13,6 +14,11 @@ import (
 
 // RingInterval is how often RING is repeated while a call is incoming.
 const RingInterval = 3 * time.Second
+
+// WriteTimeout bounds one write to the headset. A headset that stops taking
+// data would otherwise block the session, and with it the call state of all
+// headsets, for good; after the timeout its connection is closed.
+const WriteTimeout = 5 * time.Second
 
 // Session speaks HFP or HSP as Audio Gateway on one headset connection, in
 // the mode without audio.
@@ -28,6 +34,9 @@ type Session struct {
 	onConnected func()
 
 	negotiate sync.Mutex // one codec negotiation at a time
+
+	writeTimeout time.Duration
+	badLines     logLimit // log of malformed lines, used by Run only
 }
 
 // NewSession returns a session on conn. onEvent receives the headset's
@@ -37,14 +46,24 @@ func NewSession(conn io.ReadWriteCloser, p hfp.Profile, features int, onEvent fu
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &Session{conn: conn, onEvent: onEvent, logf: logf, ag: hfp.New(p, features)}
+	return &Session{conn: conn, onEvent: onEvent, logf: logf, ag: hfp.New(p, features), writeTimeout: WriteTimeout,
+		badLines: logLimit{max: 10, window: time.Minute, now: time.Now}}
 }
 
 func (s *Session) write(lines []string) error {
 	if len(lines) == 0 {
 		return nil
 	}
+	if d, ok := s.conn.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		if err := d.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
+			return err
+		}
+	}
 	_, err := s.conn.Write(hfp.Encode(lines))
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		s.conn.Close() // ends Run
+		return fmt.Errorf("headset took no data for %v, connection closed", s.writeTimeout)
+	}
 	return err
 }
 
@@ -71,7 +90,7 @@ func (s *Session) Run() error {
 		line, err := r.ReadLine()
 		switch {
 		case errors.Is(err, atparser.ErrLineTooLong):
-			s.logf("headset sent an overlong line")
+			s.logBad("headset sent an overlong line")
 			s.mu.Lock()
 			err = s.write([]string{"ERROR"})
 			s.mu.Unlock()
@@ -103,7 +122,7 @@ func (s *Session) Run() error {
 			return err
 		}
 		if perr != nil {
-			s.logf("unparsable AT line %q", line)
+			s.logBad("unparsable AT line %q", line)
 		}
 		if nowConnected {
 			connected = true
@@ -119,6 +138,18 @@ func (s *Session) Run() error {
 			s.onEvent(*reply.Event)
 		}
 	}
+}
+
+// logBad logs a malformed line from the headset, at most 10 a minute.
+func (s *Session) logBad(format string, args ...any) {
+	ok, dropped := s.badLines.allow()
+	if !ok {
+		return
+	}
+	if dropped > 0 {
+		s.logf("%d more malformed lines from the headset not logged", dropped)
+	}
+	s.logf(format, args...)
 }
 
 func (s *Session) connected() {

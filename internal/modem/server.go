@@ -14,19 +14,20 @@ import (
 
 // D-Bus names of ModemManager as used by PipeWire.
 const (
-	Service      = "org.freedesktop.ModemManager1"
-	RootPath     = dbus.ObjectPath("/org/freedesktop/ModemManager1")
-	ModemPath    = RootPath + "/Modem/0"
-	CallPrefix   = RootPath + "/Call"
-	ifaceModem   = Service + ".Modem"
-	iface3gpp    = Service + ".Modem.Modem3gpp"
-	ifaceVoice   = Service + ".Modem.Voice"
-	ifaceCall    = Service + ".Call"
-	ifaceObjMgr  = "org.freedesktop.DBus.ObjectManager"
-	ifaceProps   = "org.freedesktop.DBus.Properties"
-	errNotSupp   = Service + ".Error.Core.Unsupported"
-	errWrongStat = Service + ".Error.Core.WrongState"
-	errNotFound  = Service + ".Error.Core.NotFound"
+	Service       = "org.freedesktop.ModemManager1"
+	RootPath      = dbus.ObjectPath("/org/freedesktop/ModemManager1")
+	ModemPath     = RootPath + "/Modem/0"
+	CallPrefix    = RootPath + "/Call"
+	ifaceModem    = Service + ".Modem"
+	iface3gpp     = Service + ".Modem.Modem3gpp"
+	ifaceVoice    = Service + ".Modem.Voice"
+	ifaceCall     = Service + ".Call"
+	ifaceObjMgr   = "org.freedesktop.DBus.ObjectManager"
+	ifaceProps    = "org.freedesktop.DBus.Properties"
+	errNotSupp    = Service + ".Error.Core.Unsupported"
+	errWrongStat  = Service + ".Error.Core.WrongState"
+	errNotFound   = Service + ".Error.Core.NotFound"
+	errNotAllowed = Service + ".Error.Core.Unauthorized"
 )
 
 // MMModemState and MMModem3gppRegistrationState values we report: a modem
@@ -44,6 +45,7 @@ var ErrNameTaken = errors.New("modem: " + Service + " is already owned, is Modem
 type Server struct {
 	conn    *dbus.Conn
 	onEvent func(hfp.Event)
+	allow   func(dbus.Sender) bool
 	evMu    sync.Mutex // serializes onEvent; godbus runs each method call in its own goroutine
 
 	mu        sync.Mutex
@@ -55,11 +57,13 @@ type Server struct {
 // Serve exports the modem on conn (normally the system bus) and takes the
 // ModemManager bus name. onEvent receives Answer and HangUp when the headset
 // presses its button; it is called from D-Bus goroutines, but never
-// concurrently with itself.
-func Serve(conn *dbus.Conn, onEvent func(hfp.Event)) (*Server, error) {
+// concurrently with itself. allow decides who may answer and hang up calls
+// (see dbusauth); nil allows everyone.
+func Serve(conn *dbus.Conn, onEvent func(hfp.Event), allow func(dbus.Sender) bool) (*Server, error) {
 	s := &Server{
 		conn:      conn,
 		onEvent:   onEvent,
+		allow:     allow,
 		calls:     NewCalls(string(CallPrefix)),
 		callProps: map[dbus.ObjectPath]*prop.Properties{},
 	}
@@ -227,11 +231,25 @@ type call struct {
 	path dbus.ObjectPath
 }
 
-func (c call) Accept() *dbus.Error {
+// refused returns the error for a caller that allow refuses, or nil.
+func (s *Server) refused(sender dbus.Sender) *dbus.Error {
+	if s.allow == nil || s.allow(sender) {
+		return nil
+	}
+	return dbus.NewError(errNotAllowed, []any{"only the user at the computer may control calls"})
+}
+
+func (c call) Accept(sender dbus.Sender) *dbus.Error {
+	if err := c.s.refused(sender); err != nil {
+		return err
+	}
 	return c.s.handle(func() ([]Signal, *hfp.Event, error) { return c.s.calls.Accept(string(c.path)) })
 }
 
-func (c call) Hangup() *dbus.Error {
+func (c call) Hangup(sender dbus.Sender) *dbus.Error {
+	if err := c.s.refused(sender); err != nil {
+		return err
+	}
 	return c.s.handle(func() ([]Signal, *hfp.Event, error) { return c.s.calls.Hangup(string(c.path)) })
 }
 

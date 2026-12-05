@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Security fixes for computers with more than one local user or untrusted local programs:
+
+- Only BlueZ may hand the daemon a headset connection or take it away (mode ofono).
+  Before, any local program could drop a headset or feed in AT commands of its own.
+- Only root and the user at the computer (the active session on seat0) may answer or hang up
+  calls through the daemon (mode pipewire) or take the headset's audio (mode ofono). After user
+  switching, the new user's PipeWire takes over the audio.
+- The D-Bus policy opens only the interfaces PipeWire and the session service use. It is
+  written by `sudo bt-headset-hid install`; the checks in the daemon apply without it.
+- A headset that stops taking data no longer blocks the daemon: writes time out after 5 seconds
+  and the connection is closed.
+- At most 10 malformed lines from a headset are logged per minute.
+- Stricter sandbox of the system service: no capabilities, only `/dev/uhid` and the input
+  devices, no kernel logs, clock or hostname, other processes hidden. The package brings it
+  as a drop-in for existing installations too.
+- Releases have `SHA256SUMS.asc`, the checksums signed with the key of the package repository;
+  `docs/ADVANCED.md` shows how to check a tarball with it.
+- More fuzz tests (headset line reader, AT command sequences, uhid events), run in CI.
+
 ## 1.0.0
 
 First stable release; no problems were reported during the beta. Reports of headsets and softphones that work,
