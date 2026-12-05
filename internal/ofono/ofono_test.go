@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func waitSignal(t *testing.T, ch <-chan *dbus.Signal, member string) *dbus.Signa
 
 func TestServer(t *testing.T) {
 	addr := dbustest.Bus(t)
-	srv, err := Serve(dbustest.Connect(t, addr), t.Logf)
+	srv, err := Serve(dbustest.Connect(t, addr), nil, t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestServer(t *testing.T) {
 // like a restarted PipeWire, does not block the next one.
 func TestAgentGone(t *testing.T) {
 	addr := dbustest.Bus(t)
-	srv, err := Serve(dbustest.Connect(t, addr), t.Logf)
+	srv, err := Serve(dbustest.Connect(t, addr), nil, t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestNameTaken(t *testing.T) {
 	if r, err := dbustest.Connect(t, addr).RequestName(Service, 0); err != nil || r != dbus.RequestNameReplyPrimaryOwner {
 		t.Fatalf("RequestName: %v %v", r, err)
 	}
-	if _, err := Serve(dbustest.Connect(t, addr), nil); !errors.Is(err, ErrNameTaken) {
+	if _, err := Serve(dbustest.Connect(t, addr), nil, nil); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("Serve = %v, want ErrNameTaken", err)
 	}
 }
@@ -215,5 +216,58 @@ func TestNameTaken(t *testing.T) {
 func TestCardPath(t *testing.T) {
 	if p := CardPath(device); p != "/hfp/org/bluez/hci0/dev_50_C2_75_0D_4E_03" || !p.IsValid() {
 		t.Fatalf("CardPath = %s", p)
+	}
+}
+
+// TestOtherUser checks that only callers allow accepts may register an agent
+// and take the audio, and that an agent whose user left the computer is
+// replaced.
+func TestOtherUser(t *testing.T) {
+	addr := dbustest.Bus(t)
+	pw := dbustest.Connect(t, addr)
+	var mu sync.Mutex
+	atComputer := pw.Names()[0]
+	allow := func(s dbus.Sender) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return string(s) == atComputer
+	}
+	srv, err := Serve(dbustest.Connect(t, addr), allow, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	acquired := 0
+	if err := srv.AddCard(device, &Card{Remote: "50:C2:75:0D:4E:03", Local: "00:1A:7D:DA:71:13",
+		Acquire: func([]byte) (int, byte, error) {
+			acquired++
+			return -1, 0, errors.New("no audio in this test")
+		}}); err != nil {
+		t.Fatal(err)
+	}
+
+	other := dbustest.Connect(t, addr)
+	register := func(c *dbus.Conn) error {
+		return c.Object(Service, ManagerPath).Call(ifaceManager+".Register", 0, dbus.ObjectPath("/Profile/ofono"), []byte{1}).Err
+	}
+	if err := register(other); errName(err) != errNotAllowed {
+		t.Fatalf("Register by another user: %v", err)
+	}
+	if err := register(pw); err != nil {
+		t.Fatal(err)
+	}
+
+	// User switching: the other user is now at the computer.
+	mu.Lock()
+	atComputer = other.Names()[0]
+	mu.Unlock()
+	if err := pw.Object(Service, CardPath(device)).Call(ifaceCard+".Acquire", 0).Err; errName(err) != errNotAllowed {
+		t.Fatalf("Acquire by the user who left: %v", err)
+	}
+	if acquired != 0 {
+		t.Fatal("audio opened for a refused caller")
+	}
+	if err := register(other); err != nil {
+		t.Fatalf("Register of the user at the computer: %v", err)
 	}
 }

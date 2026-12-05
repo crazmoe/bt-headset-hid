@@ -26,7 +26,7 @@ func TestInCall(t *testing.T) {
 		t.Fatalf("InCall without modem = %v, %v", in, err)
 	}
 
-	srv, err := modem.Serve(dbustest.Connect(t, addr), func(hfp.Event) {})
+	srv, err := modem.Serve(dbustest.Connect(t, addr), func(hfp.Event) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestInCallOFono(t *testing.T) {
 	if err := Watch(watcher); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := ofono.Serve(dbustest.Connect(t, addr), nil)
+	srv, err := ofono.Serve(dbustest.Connect(t, addr), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
