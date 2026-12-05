@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -13,6 +14,11 @@ import (
 
 // RingInterval is how often RING is repeated while a call is incoming.
 const RingInterval = 3 * time.Second
+
+// WriteTimeout bounds one write to the headset. A headset that stops taking
+// data would otherwise block the session, and with it the call state of all
+// headsets, for good; after the timeout its connection is closed.
+const WriteTimeout = 5 * time.Second
 
 // Session speaks HFP or HSP as Audio Gateway on one headset connection, in
 // the mode without audio.
@@ -28,6 +34,8 @@ type Session struct {
 	onConnected func()
 
 	negotiate sync.Mutex // one codec negotiation at a time
+
+	writeTimeout time.Duration
 }
 
 // NewSession returns a session on conn. onEvent receives the headset's
@@ -37,14 +45,23 @@ func NewSession(conn io.ReadWriteCloser, p hfp.Profile, features int, onEvent fu
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &Session{conn: conn, onEvent: onEvent, logf: logf, ag: hfp.New(p, features)}
+	return &Session{conn: conn, onEvent: onEvent, logf: logf, ag: hfp.New(p, features), writeTimeout: WriteTimeout}
 }
 
 func (s *Session) write(lines []string) error {
 	if len(lines) == 0 {
 		return nil
 	}
+	if d, ok := s.conn.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		if err := d.SetWriteDeadline(time.Now().Add(s.writeTimeout)); err != nil {
+			return err
+		}
+	}
 	_, err := s.conn.Write(hfp.Encode(lines))
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		s.conn.Close() // ends Run
+		return fmt.Errorf("headset took no data for %v, connection closed", s.writeTimeout)
+	}
 	return err
 }
 

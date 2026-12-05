@@ -282,3 +282,28 @@ func TestSessionConnectedHSP(t *testing.T) {
 		t.Fatal("OnConnected not called")
 	}
 }
+
+// TestSessionStuckHeadset checks that a headset that stops reading does not
+// block the session for good.
+func TestSessionStuckHeadset(t *testing.T) {
+	ours, theirs := net.Pipe()
+	defer theirs.Close()
+	s := NewSession(ours, hfp.HSP, hfp.DefaultFeatures, nil, nil)
+	s.writeTimeout = 50 * time.Millisecond
+	done := make(chan error, 1)
+	go func() { done <- s.Run() }()
+
+	// The headset never reads: the write gives up and closes the connection.
+	start := time.Now()
+	if err := s.SpeakerGain(5); err == nil {
+		t.Fatal("write to a stuck headset succeeded")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("write took %v", d)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not end")
+	}
+}
